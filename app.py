@@ -6,8 +6,8 @@ app = Flask(__name__)
 CORS(app)  # Enable CORS to allow requests from frontend
 
 # Configure Gemini API
-genai.configure(api_key="AIzaSyCdz-NHq96nSSxC01AQ34fz3BLB6HmW6I8")
-model = genai.GenerativeModel("gemini-1.5-flash")
+genai.configure(api_key="AIzaSyADz1NKCwyDqniOj2N6A-VhJNQjCYTR4C0")
+model = genai.GenerativeModel("gemini-2.5-pro")
 
 # List of legal keywords for quick filtering
 LEGAL_KEYWORDS = [
