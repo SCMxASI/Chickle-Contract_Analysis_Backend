@@ -9,8 +9,8 @@ app = Flask(__name__)
 CORS(app)
 
 # Gemini API setup
-genai.configure(api_key="AIzaSyDRt69Gh0RrPFfSVgiQ4yOy-MwIYuKhfnI")
-model = genai.GenerativeModel("gemini-2.5-pro")
+genai.configure(api_key="AIzaSyCH-1AYHVylRen2bMJgjoZ0otUoXdvM7WQ")
+model = genai.GenerativeModel("gemini-2.0-flash")
 
 def clean_markdown(text):
     text = re.sub(r'<[^>]+>', '', text)
@@ -150,3 +150,4 @@ The user uploaded a contract and asked the following. Analyze and answer based o
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
     print("[INFO] Chickle Contract Analyzer Backend is running...")
+
