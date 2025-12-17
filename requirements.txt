@@ -1,5 +1,6 @@
 Flask
 flask-cors
-google-generativeai
+google-genai
 pdfplumber
 gunicorn
+
