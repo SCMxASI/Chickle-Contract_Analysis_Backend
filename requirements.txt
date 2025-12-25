@@ -3,5 +3,3 @@ flask-cors
 google-generativeai
 pdfplumber
 gunicorn
-
-
