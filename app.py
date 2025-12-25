@@ -1,26 +1,42 @@
 from flask import Flask, request, jsonify
-import google.generativeai as genai
 from flask_cors import CORS
+import google.generativeai as genai
 import pdfplumber
 from io import BytesIO
 import re
+import os
+
+# -------------------- APP SETUP --------------------
 
 app = Flask(__name__)
 CORS(app)
 
-# Gemini API setup
-genai.configure(api_key="AIzaSyCNDWMvNGGLHT8cwGnl1uVYDHFnAbdLlVE")
+# -------------------- GEMINI SETUP -----------------
+
+# API key MUST come from environment variable
+genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
+
+# Free-tier compatible model
 model = genai.GenerativeModel("gemini-2.0-flash")
 
-def clean_markdown(text):
+# -------------------- UTILS --------------------
+
+def clean_markdown(text: str) -> str:
+    if not text:
+        return ""
+
     text = re.sub(r'<[^>]+>', '', text)
-    text = re.sub(r'\*{3,}([^*]+)\*{3,}', r'**\1**', text)  # handle ***bold*** misuse
+    text = re.sub(r'\*{3,}([^*]+)\*{3,}', r'**\1**', text)
     text = re.sub(r'[ \t]+', ' ', text)
+
     lines = [line.strip() for line in text.split('\n')]
     cleaned = '\n'.join(line for line in lines if line)
+
     return cleaned.strip()
 
-def query_gemini_for_contract(query, is_file=False):
+# -------------------- GEMINI QUERY --------------------
+
+def query_gemini_for_contract(query: str, is_file: bool = False) -> str:
     try:
         if is_file:
             final_prompt = query
@@ -32,40 +48,31 @@ Guidelines:
 - Use ## for main sections and ### for subsections
 - Use bullet points (-) for lists
 - Use **bold** for contract-specific legal terms
-- Be concise, professional, and avoid formatting noise
-- If the user greets (e.g., "hi", "hello"), reply politely:
-"Hello! I’m Chickle, your AI Contract Analyzer. How can I help you today?"
-- For all contract-related queries, skip greetings and go straight to the answer.
+- Be concise and professional
+- No greetings unless user greets first
 
-- Determine if the user’s query is **about contracts** (drafting, reviewing, analyzing, modifying, understanding). If YES, answer professionally. If general legal (non-contract), reply:
+Rules:
+- Only answer contract-related questions
+- If non-contract legal query, respond:
 "⚠️ I focus only on contract-related queries.
 
 Please use Chickle’s Legal Assistant instead:
-For general legal questions, visit 👉 [Chickle Legal Assist AI](https://chicklelegalassistai.netlify.app)."
+👉 https://chicklelegalassistai.netlify.app"
 
-## My Capabilities:
-
-I specialize in contract-related legal assistance:
-- 📄 **Drafting Professional Contracts**
-- 📑 **Analyzing Uploaded Contracts**
-- ✍️ **Improving or Editing Contract Clauses**
-- ⚠️ **Identifying Legal Risks and Missing Terms**
-- ✅ **Ensuring Compliance with Jurisdictional Laws**
-- 🧠 **Explaining Legal Terms in Simple Language**
-
-📎 Upload a contract file or type your contract-related query to begin.
-
-Only answer contract-related legal questions. If not related to contracts, respond:
-"⚠️ This is not a contract-related legal query. I can only assist with contract-related questions."
-
-User query: {query}
+User query:
+{query}
 """
+
         response = model.generate_content(final_prompt)
-        return clean_markdown(response.text)
+        text = response.text if response and response.text else ""
+
+        return clean_markdown(text)
 
     except Exception as e:
-        print(f"[ERROR] Gemini query failed: {e}")
+        print("[ERROR] Gemini failure:", e)
         return "⚠️ Failed to process query. Please try again later."
+
+# -------------------- ROUTE --------------------
 
 @app.route("/ask", methods=["POST"])
 def ask_contract_ai():
@@ -73,9 +80,11 @@ def ask_contract_ai():
     pdf_text = ""
 
     try:
-        if request.content_type.startswith("multipart/form-data"):
+        # ---------- MULTIPART (PDF UPLOAD) ----------
+        if request.content_type and request.content_type.startswith("multipart/form-data"):
             user_query = request.form.get("query", "").strip()
             file = request.files.get("file")
+
             if file and file.filename.lower().endswith(".pdf"):
                 try:
                     with pdfplumber.open(BytesIO(file.read())) as pdf:
@@ -83,54 +92,62 @@ def ask_contract_ai():
                             text = page.extract_text()
                             if text:
                                 pdf_text += text + "\n"
+
                     pdf_text = pdf_text.strip()
 
                     if not pdf_text:
-                        return jsonify({"response": "⚠️ The uploaded PDF appears to be empty or unreadable."})
-                except Exception as e:
-                    print(f"[ERROR] PDF extraction failed: {e}")
-                    return jsonify({"response": "⚠️ Failed to read PDF."})
-        else:
-            data = request.json
-            user_query = data.get("query", "").strip()
+                        return jsonify({
+                            "response": "⚠️ The uploaded PDF appears empty or unreadable."
+                        })
 
-        lower_query = user_query.lower()
-        print("[INFO] /ask was called. Query:", user_query)
+                except Exception as e:
+                    print("[ERROR] PDF read failed:", e)
+                    return jsonify({
+                        "response": "⚠️ Failed to read the uploaded PDF."
+                    })
+
+        # ---------- JSON ----------
+        else:
+            data = request.get_json(silent=True) or {}
+            user_query = data.get("query", "").strip()
 
         if not user_query:
             return jsonify({"error": "No query provided"}), 400
 
-        if any(phrase in lower_query for phrase in ["who are you", "what is your name", "who r u"]):
+        lower_query = user_query.lower()
+        print("[INFO] /ask →", user_query)
+
+        # ---------- STATIC RESPONSES ----------
+        if any(p in lower_query for p in ["who are you", "what is your name", "who r u"]):
             response_text = "I am Chickle, your AI Contract Analyzer."
 
-        elif any(phrase in lower_query for phrase in [
-            "what you can do", "what can you do", "how can you help", "your use",
-            "your features", "how do you assist", "your work", "your capabilities",
-            "your functions", "what are you", "help me with", "what services",
-            "what's your use", "what do you do"
+        elif any(p in lower_query for p in [
+            "what can you do", "what you can do", "your features",
+            "your capabilities", "what services", "what do you do"
         ]):
-            response_text = """## My Capabilities
-
-I specialize in contract-related legal assistance:
+            response_text = """
+## My Capabilities
 
 - 📄 Drafting professional contracts
 - 📑 Analyzing uploaded contracts
-- ✍️ Improving or editing contract clauses
-- ⚠️ Identifying legal risks and missing terms
-- ✅ Ensuring compliance with jurisdictional laws
-- 🧠 Explaining legal terms in contracts in simple language
+- ✍️ Improving or editing clauses
+- ⚠️ Identifying legal risks
+- ✅ Ensuring compliance
+- 🧠 Explaining contract terms simply
 
-📎 Upload a contract or type your contract-related query to begin."""
+📎 Upload a contract or ask a contract-related question.
+"""
 
+        # ---------- GEMINI ----------
         else:
             if pdf_text:
                 combined_prompt = f"""
-The user uploaded a contract and asked the following. Analyze and answer based on the contract content.
+Analyze the following contract and answer the user query.
 
---- Contract Text ---
+--- CONTRACT ---
 {pdf_text}
 
---- User Query ---
+--- QUESTION ---
 {user_query}
 """
                 response_text = query_gemini_for_contract(combined_prompt, is_file=True)
@@ -138,18 +155,21 @@ The user uploaded a contract and asked the following. Analyze and answer based o
                 response_text = query_gemini_for_contract(user_query)
 
     except Exception as e:
-        print(f"[ERROR] Processing failed: {e}")
-        response_text = "⚠️ Internal error. Please try again later."
+        print("[ERROR] Request failed:", e)
+        response_text = "⚠️ Internal server error. Please try again."
 
     response_text = clean_markdown(response_text)
-    if not response_text.strip():
-        response_text = "⚠️ Sorry, I couldn't generate a response. Please try again with more details."
 
-    return jsonify({"response": response_text.strip()})
+    if not response_text:
+        response_text = "⚠️ No response generated. Please refine your query."
+
+    return jsonify({"response": response_text})
+
+# -------------------- ENTRY --------------------
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
-    print("[INFO] Chickle Contract Analyzer Backend is running...")
-
-
-
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=False
+    )
