@@ -13,7 +13,7 @@ CORS(app)
 
 # -------------------- HF CONFIG --------------------
 
-HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.2"
+HF_MODEL = "HuggingFaceH4/zephyr-7b-beta"
 HF_API_URL = "https://router.huggingface.co/v1/chat/completions"
 
 HF_HEADERS = {
@@ -162,3 +162,4 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
+
