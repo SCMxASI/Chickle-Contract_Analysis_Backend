@@ -14,7 +14,7 @@ CORS(app)
 # -------------------- GROQ CONFIG --------------------
 
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-MODEL_NAME = "llama-3.1-70b-instant"
+MODEL_NAME = "llama-3.1-8b-instant"
 
 # -------------------- UTILS --------------------
 
@@ -22,14 +22,23 @@ def clean_markdown(text: str) -> str:
     if not text:
         return ""
 
+    # Remove HTML tags
     text = re.sub(r'<[^>]+>', '', text)
+
+    # Normalize bold markers
     text = re.sub(r'\*{3,}([^*]+)\*{3,}', r'**\1**', text)
+
+    # Collapse multiple spaces and tabs inside lines
     text = re.sub(r'[ \t]+', ' ', text)
 
-    lines = [line.strip() for line in text.split('\n')]
-    cleaned = '\n'.join(line for line in lines if line)
+    # Strip leading/trailing spaces for each line
+    lines = [line.lstrip() for line in text.split('\n')]
+
+    # Remove empty lines
+    cleaned = '\n'.join(line for line in lines if line.strip())
 
     return cleaned.strip()
+
 
 # -------------------- AI QUERY --------------------
 
@@ -47,12 +56,21 @@ Guidelines:
 - No greetings unless user greets first
 
 Rules:
+- If the user greets, greet back
 - Only answer contract-related questions
 - If not contract-related, respond exactly with:
 "⚠️ I focus only on contract-related queries.
-
+## My Capabilities
+    - Draft contracts
+    - Analyze agreements
+    - Identify risks
+    - Improve clauses
+    - Explain legal terms
 Please use Chickle’s Legal Assistant instead:
-👉 https://chicklelegalassistai.netlify.app"
+👉 https://chicklelegalassistai.netlify.app 
+
+    
+    "
 
 User query:
 {query}
@@ -162,4 +180,3 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
-
