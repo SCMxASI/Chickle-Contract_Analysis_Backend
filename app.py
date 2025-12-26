@@ -14,7 +14,7 @@ CORS(app)
 # -------------------- GROQ CONFIG --------------------
 
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-MODEL_NAME = "llama-3.1-70b-versatile"
+MODEL_NAME = "llama-3.1-70b-instant"
 
 # -------------------- UTILS --------------------
 
@@ -162,3 +162,4 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
+
