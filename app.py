@@ -15,7 +15,7 @@ CORS(app)
 
 HF_API_KEY = os.environ.get("HF_API_KEY")
 HF_MODEL_ID = "NousResearch/Nous-Hermes-2-Mixtral-8x7B-DPO"
-HF_API_URL = f"https://api-inference.huggingface.co/models/{HF_MODEL_ID}"
+HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{model}"
 
 HF_HEADERS = {
     "Authorization": f"Bearer {HF_API_KEY}",
@@ -175,3 +175,4 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
+
