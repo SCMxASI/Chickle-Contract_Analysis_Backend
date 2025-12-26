@@ -11,11 +11,10 @@ import requests
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- HF MODEL CONFIG --------------------
+# -------------------- HF CONFIG --------------------
 
 HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.2"
-
-HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}"
+HF_API_URL = "https://router.huggingface.co/v1/chat/completions"
 
 HF_HEADERS = {
     "Authorization": f"Bearer {os.environ.get('HF_API_KEY')}",
@@ -28,52 +27,25 @@ def clean_markdown(text: str) -> str:
     if not text:
         return ""
 
-    text = re.sub(r'<[^>]+>', '', text)
-    text = re.sub(r'\*{3,}([^*]+)\*{3,}', r'**\1**', text)
-    text = re.sub(r'[ \t]+', ' ', text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\*{3,}([^*]+)\*{3,}", r"**\1**", text)
+    text = re.sub(r"[ \t]+", " ", text)
 
-    lines = [line.strip() for line in text.split('\n')]
-    cleaned = '\n'.join(line for line in lines if line)
+    lines = [line.strip() for line in text.split("\n")]
+    return "\n".join(line for line in lines if line).strip()
 
-    return cleaned.strip()
+# -------------------- AI CORE --------------------
 
-# -------------------- AI QUERY --------------------
-
-def query_ai_for_contract(query: str, is_file: bool = False) -> str:
+def query_ai_for_contract(prompt: str) -> str:
     try:
-        if not is_file:
-            prompt = f"""
-You are Chickle, an AI Contract Expert. Provide clear, structured, and legally sound responses.
-
-Guidelines:
-- Use ## for main sections and ### for subsections
-- Use bullet points (-)
-- Use **bold** for legal terms
-- Be concise and professional
-- No greetings unless user greets first
-
-Rules:
-- Only answer contract-related questions
-- If not contract-related, respond:
-"⚠️ I focus only on contract-related queries.
-
-Please use Chickle’s Legal Assistant instead:
-👉 https://chicklelegalassistai.netlify.app"
-
-User query:
-{query}
-"""
-        else:
-            prompt = query
-
         payload = {
-            "inputs": prompt,
-            "parameters": {
-                "max_new_tokens": 900,
-                "temperature": 0.25,
-                "top_p": 0.9,
-                "return_full_text": False
-            }
+            "model": HF_MODEL,
+            "messages": [
+                {"role": "system", "content": "You are Chickle, an expert AI for contract analysis."},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.25,
+            "max_tokens": 900
         }
 
         response = requests.post(
@@ -88,11 +60,9 @@ User query:
             return "⚠️ AI service temporarily unavailable."
 
         data = response.json()
-
-        if isinstance(data, list) and "generated_text" in data[0]:
-            return clean_markdown(data[0]["generated_text"])
-
-        return "⚠️ No response generated."
+        return clean_markdown(
+            data["choices"][0]["message"]["content"]
+        )
 
     except Exception as e:
         print("[ERROR] AI failure:", e)
@@ -113,9 +83,9 @@ def ask_contract_ai():
             if file and file.filename.lower().endswith(".pdf"):
                 with pdfplumber.open(BytesIO(file.read())) as pdf:
                     for page in pdf.pages:
-                        text = page.extract_text()
-                        if text:
-                            pdf_text += text + "\n"
+                        txt = page.extract_text()
+                        if txt:
+                            pdf_text += txt + "\n"
 
                 pdf_text = pdf_text.strip()
                 if not pdf_text:
@@ -146,8 +116,15 @@ def ask_contract_ai():
 
         else:
             if pdf_text:
-                combined = f"""
-Analyze the contract below and answer the question.
+                combined_prompt = f"""
+You are Chickle, an AI Contract Expert.
+
+Rules:
+- Use ## headings
+- Use bullet points
+- Use **bold** for legal terms
+- Be concise
+- Only contract-related answers
 
 --- CONTRACT ---
 {pdf_text}
@@ -155,17 +132,27 @@ Analyze the contract below and answer the question.
 --- QUESTION ---
 {user_query}
 """
-                response = query_ai_for_contract(combined, is_file=True)
+                response = query_ai_for_contract(combined_prompt)
             else:
-                response = query_ai_for_contract(user_query)
+                response = query_ai_for_contract(f"""
+You are Chickle, an AI Contract Expert.
+
+Rules:
+- Use ## headings
+- Use bullet points
+- Use **bold** for legal terms
+- Be concise
+- Only contract-related answers
+
+User query:
+{user_query}
+""")
 
     except Exception as e:
         print("[ERROR] Request failed:", e)
         response = "⚠️ Internal server error."
 
-    response = clean_markdown(response)
-
-    return jsonify({"response": response})
+    return jsonify({"response": clean_markdown(response)})
 
 # -------------------- ENTRY --------------------
 
@@ -175,5 +162,3 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
-
-
