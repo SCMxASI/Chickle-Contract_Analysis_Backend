@@ -2,5 +2,6 @@ Flask
 flask-cors
 pdfplumber
 gunicorn
-openai
+groq
 requests
+
