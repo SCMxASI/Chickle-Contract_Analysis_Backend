@@ -1,21 +1,26 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from openai import OpenAI
 import pdfplumber
 from io import BytesIO
 import re
 import os
+import requests
 
 # -------------------- APP SETUP --------------------
 
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- OPENAI SETUP --------------------
+# -------------------- HF SETUP --------------------
 
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+HF_API_KEY = os.environ.get("HF_API_KEY")
+HF_MODEL_ID = "NousResearch/Nous-Hermes-2-Mixtral-8x7B-DPO"
+HF_API_URL = f"https://api-inference.huggingface.co/models/{HF_MODEL_ID}"
 
-MODEL_NAME = "gpt-4o-mini" 
+HF_HEADERS = {
+    "Authorization": f"Bearer {HF_API_KEY}",
+    "Content-Type": "application/json"
+}
 
 # -------------------- UTILS --------------------
 
@@ -32,26 +37,24 @@ def clean_markdown(text: str) -> str:
 
     return cleaned.strip()
 
-# -------------------- OPENAI QUERY --------------------
+# -------------------- AI QUERY --------------------
 
-def query_openai_for_contract(query: str, is_file: bool = False) -> str:
+def query_ai_for_contract(query: str, is_file: bool = False) -> str:
     try:
-        if is_file:
-            final_prompt = query
-        else:
-            final_prompt = f"""
-You are Chickle, an AI Contract Expert. Provide clear, structured, and legally sound responses for contract-related tasks.
+        if not is_file:
+            prompt = f"""
+You are Chickle, an AI Contract Expert. Provide clear, structured, and legally sound responses.
 
 Guidelines:
 - Use ## for main sections and ### for subsections
-- Use bullet points (-) for lists
-- Use **bold** for contract-specific legal terms
+- Use bullet points (-)
+- Use **bold** for legal terms
 - Be concise and professional
 - No greetings unless user greets first
 
 Rules:
 - Only answer contract-related questions
-- If non-contract legal query, respond:
+- If not contract-related, respond:
 "⚠️ I focus only on contract-related queries.
 
 Please use Chickle’s Legal Assistant instead:
@@ -60,23 +63,40 @@ Please use Chickle’s Legal Assistant instead:
 User query:
 {query}
 """
+        else:
+            prompt = query
 
-        response = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[
-                {"role": "system", "content": "You are a legal contract expert AI."},
-                {"role": "user", "content": final_prompt}
-            ],
-            temperature=0.3,
-            max_tokens=1200
+        payload = {
+            "inputs": prompt,
+            "parameters": {
+                "max_new_tokens": 900,
+                "temperature": 0.25,
+                "top_p": 0.9,
+                "return_full_text": False
+            }
+        }
+
+        response = requests.post(
+            HF_API_URL,
+            headers=HF_HEADERS,
+            json=payload,
+            timeout=120
         )
 
-        text = response.choices[0].message.content
-        return clean_markdown(text)
+        if response.status_code != 200:
+            print("[ERROR] HF API:", response.text)
+            return "⚠️ AI service temporarily unavailable."
+
+        data = response.json()
+
+        if isinstance(data, list) and "generated_text" in data[0]:
+            return clean_markdown(data[0]["generated_text"])
+
+        return "⚠️ No response generated."
 
     except Exception as e:
-        print("[ERROR] OpenAI failure:", e)
-        return "⚠️ Failed to process query. Please try again later."
+        print("[ERROR] AI failure:", e)
+        return "⚠️ Failed to process query."
 
 # -------------------- ROUTE --------------------
 
@@ -86,33 +106,21 @@ def ask_contract_ai():
     pdf_text = ""
 
     try:
-        # ---------- MULTIPART (PDF UPLOAD) ----------
         if request.content_type and request.content_type.startswith("multipart/form-data"):
             user_query = request.form.get("query", "").strip()
             file = request.files.get("file")
 
             if file and file.filename.lower().endswith(".pdf"):
-                try:
-                    with pdfplumber.open(BytesIO(file.read())) as pdf:
-                        for page in pdf.pages:
-                            text = page.extract_text()
-                            if text:
-                                pdf_text += text + "\n"
+                with pdfplumber.open(BytesIO(file.read())) as pdf:
+                    for page in pdf.pages:
+                        text = page.extract_text()
+                        if text:
+                            pdf_text += text + "\n"
 
-                    pdf_text = pdf_text.strip()
+                pdf_text = pdf_text.strip()
+                if not pdf_text:
+                    return jsonify({"response": "⚠️ Empty or unreadable PDF."})
 
-                    if not pdf_text:
-                        return jsonify({
-                            "response": "⚠️ The uploaded PDF appears empty or unreadable."
-                        })
-
-                except Exception as e:
-                    print("[ERROR] PDF read failed:", e)
-                    return jsonify({
-                        "response": "⚠️ Failed to read the uploaded PDF."
-                    })
-
-        # ---------- JSON ----------
         else:
             data = request.get_json(silent=True) or {}
             user_query = data.get("query", "").strip()
@@ -120,35 +128,26 @@ def ask_contract_ai():
         if not user_query:
             return jsonify({"error": "No query provided"}), 400
 
-        lower_query = user_query.lower()
+        lower = user_query.lower()
         print("[INFO] /ask →", user_query)
 
-        # ---------- STATIC RESPONSES ----------
-        if any(p in lower_query for p in ["who are you", "what is your name", "who r u"]):
-            response_text = "I am Chickle, your AI Contract Analyzer."
+        if any(p in lower for p in ["who are you", "what is your name"]):
+            response = "I am Chickle, your AI Contract Analyzer."
 
-        elif any(p in lower_query for p in [
-            "what can you do", "what you can do", "your features",
-            "your capabilities", "what services", "what do you do"
-        ]):
-            response_text = """
+        elif "what can you do" in lower:
+            response = """
 ## My Capabilities
-
-- 📄 Drafting professional contracts
-- 📑 Analyzing uploaded contracts
-- ✍️ Improving or editing clauses
-- ⚠️ Identifying legal risks
-- ✅ Ensuring compliance
-- 🧠 Explaining contract terms simply
-
-📎 Upload a contract or ask a contract-related question.
+- Draft contracts
+- Analyze agreements
+- Identify risks
+- Improve clauses
+- Explain legal terms
 """
 
-        # ---------- OPENAI ----------
         else:
             if pdf_text:
-                combined_prompt = f"""
-Analyze the following contract and answer the user query.
+                combined = f"""
+Analyze the contract below and answer the question.
 
 --- CONTRACT ---
 {pdf_text}
@@ -156,20 +155,17 @@ Analyze the following contract and answer the user query.
 --- QUESTION ---
 {user_query}
 """
-                response_text = query_openai_for_contract(combined_prompt, is_file=True)
+                response = query_ai_for_contract(combined, is_file=True)
             else:
-                response_text = query_openai_for_contract(user_query)
+                response = query_ai_for_contract(user_query)
 
     except Exception as e:
         print("[ERROR] Request failed:", e)
-        response_text = "⚠️ Internal server error. Please try again."
+        response = "⚠️ Internal server error."
 
-    response_text = clean_markdown(response_text)
+    response = clean_markdown(response)
 
-    if not response_text:
-        response_text = "⚠️ No response generated. Please refine your query."
-
-    return jsonify({"response": response_text})
+    return jsonify({"response": response})
 
 # -------------------- ENTRY --------------------
 
