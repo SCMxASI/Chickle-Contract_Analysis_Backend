@@ -11,14 +11,14 @@ import requests
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- HF SETUP --------------------
+# -------------------- HF MODEL CONFIG --------------------
 
-HF_API_KEY = os.environ.get("HF_API_KEY")
-HF_MODEL_ID = "NousResearch/Nous-Hermes-2-Mixtral-8x7B-DPO"
-HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{model}"
+HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.2"
+
+HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}"
 
 HF_HEADERS = {
-    "Authorization": f"Bearer {HF_API_KEY}",
+    "Authorization": f"Bearer {os.environ.get('HF_API_KEY')}",
     "Content-Type": "application/json"
 }
 
@@ -175,4 +175,5 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
+
 
