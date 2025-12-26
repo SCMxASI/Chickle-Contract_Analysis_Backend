@@ -1,6 +1,6 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-import google.generativeai as genai
+from openai import OpenAI
 import pdfplumber
 from io import BytesIO
 import re
@@ -11,13 +11,11 @@ import os
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- GEMINI SETUP -----------------
+# -------------------- OPENAI SETUP --------------------
 
-# API key MUST come from environment variable
-genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
+client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
 
-# Free-tier compatible model
-model = genai.GenerativeModel("gemini-2.0-flash")
+MODEL_NAME = "gpt-4o-mini" 
 
 # -------------------- UTILS --------------------
 
@@ -34,9 +32,9 @@ def clean_markdown(text: str) -> str:
 
     return cleaned.strip()
 
-# -------------------- GEMINI QUERY --------------------
+# -------------------- OPENAI QUERY --------------------
 
-def query_gemini_for_contract(query: str, is_file: bool = False) -> str:
+def query_openai_for_contract(query: str, is_file: bool = False) -> str:
     try:
         if is_file:
             final_prompt = query
@@ -63,13 +61,21 @@ User query:
 {query}
 """
 
-        response = model.generate_content(final_prompt)
-        text = response.text if response and response.text else ""
+        response = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": "You are a legal contract expert AI."},
+                {"role": "user", "content": final_prompt}
+            ],
+            temperature=0.3,
+            max_tokens=1200
+        )
 
+        text = response.choices[0].message.content
         return clean_markdown(text)
 
     except Exception as e:
-        print("[ERROR] Gemini failure:", e)
+        print("[ERROR] OpenAI failure:", e)
         return "⚠️ Failed to process query. Please try again later."
 
 # -------------------- ROUTE --------------------
@@ -138,7 +144,7 @@ def ask_contract_ai():
 📎 Upload a contract or ask a contract-related question.
 """
 
-        # ---------- GEMINI ----------
+        # ---------- OPENAI ----------
         else:
             if pdf_text:
                 combined_prompt = f"""
@@ -150,9 +156,9 @@ Analyze the following contract and answer the user query.
 --- QUESTION ---
 {user_query}
 """
-                response_text = query_gemini_for_contract(combined_prompt, is_file=True)
+                response_text = query_openai_for_contract(combined_prompt, is_file=True)
             else:
-                response_text = query_gemini_for_contract(user_query)
+                response_text = query_openai_for_contract(user_query)
 
     except Exception as e:
         print("[ERROR] Request failed:", e)
