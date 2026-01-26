@@ -69,7 +69,7 @@ Rules:
 Please use Chickle’s Legal Assistant instead:
 👉 https://chicklelegalassistai.netlify.app 
 
-    
+- Always keep the conversation open    
     "
 
 User query:
@@ -180,3 +180,4 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
+
