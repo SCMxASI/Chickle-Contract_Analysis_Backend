@@ -11,69 +11,42 @@ from openai import OpenAI
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- LLM CONFIG (multi-provider with automatic fallback) --------------------
-# Every provider below speaks the OpenAI API format, so switching = changing env vars only.
-# A provider is used only if BOTH its key and model are set. They are tried in order;
-# if one fails (quota, rate limit, outage), the next one answers.
-#
-#   Render env vars:
-#     GROQ_API_KEY, GROQ_MODEL              (default model: openai/gpt-oss-120b)
-#     GEMINI_API_KEY, GEMINI_MODEL          (model required, e.g. a Flash model free in AI Studio)
-#     OPENROUTER_API_KEY, OPENROUTER_MODEL  (model required, pick one ending in :free)
-#     AI_PROVIDER_ORDER                     (optional, e.g. "gemini,groq,openrouter")
+# -------------------- OPENROUTER CONFIG --------------------
+# Render env vars:  OPENROUTER_API_KEY (required)
+#                   OPENROUTER_MODEL   (optional, any model ID ending in :free)
 
-PROVIDER_SPECS = {
-    "groq": ("GROQ_API_KEY", "https://api.groq.com/openai/v1", "GROQ_MODEL", "openai/gpt-oss-120b"),
-    "gemini": ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_MODEL", ""),
-    "openrouter": ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "OPENROUTER_MODEL", ""),
-}
+API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
+MODEL_NAME = os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
 
+if not API_KEY:
+    print("[WARN] OPENROUTER_API_KEY is not set")
 
-def build_providers():
-    order = os.environ.get("AI_PROVIDER_ORDER", "groq,gemini,openrouter")
-    providers = []
-    for name in [n.strip().lower() for n in order.split(",") if n.strip()]:
-        spec = PROVIDER_SPECS.get(name)
-        if not spec:
-            continue
-        key_env, base_url, model_env, default_model = spec
-        key = os.environ.get(key_env, "").strip()
-        model = os.environ.get(model_env, default_model).strip()
-        if key and model:
-            providers.append({
-                "name": name,
-                "model": model,
-                "client": OpenAI(api_key=key, base_url=base_url, timeout=60, max_retries=0),
-            })
-    return providers
-
-
-PROVIDERS = build_providers()
-print("[INFO] LLM providers active:", [f"{p['name']}:{p['model']}" for p in PROVIDERS] or "NONE")
+client = OpenAI(
+    api_key=API_KEY or "missing",
+    base_url="https://openrouter.ai/api/v1",
+    timeout=60,
+    max_retries=0,
+)
 
 
 def call_llm(system_prompt: str, user_prompt: str) -> str:
-    """Try each configured provider in order. Returns text, or "" if all fail."""
-    for p in PROVIDERS:
-        try:
-            r = p["client"].chat.completions.create(
-                model=p["model"],
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                temperature=0.3,
-                max_tokens=4096,
-            )
-            text = (r.choices[0].message.content or "") if r.choices else ""
-            # strip reasoning blocks some models emit
-            text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-            if text:
-                return text
-            print(f"[WARN] {p['name']} returned an empty response, trying next")
-        except Exception as e:
-            print(f"[ERROR] {p['name']} failed:", repr(e)[:300])
-    return ""
+    """Returns the model text, or "" on any failure."""
+    try:
+        r = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.3,
+            max_tokens=4096,
+        )
+        text = (r.choices[0].message.content or "") if r.choices else ""
+        # strip reasoning blocks some models emit
+        return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    except Exception as e:
+        print("[ERROR] OpenRouter failure:", repr(e)[:300])
+        return ""
 
 SYSTEM_PROMPT = "You are a professional legal contract analyst."
 
