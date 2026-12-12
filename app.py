@@ -4,29 +4,76 @@ import pdfplumber
 from io import BytesIO
 import re
 import os
-from google import genai
-from google.genai import types
+from openai import OpenAI
 
 # -------------------- APP SETUP --------------------
 
 app = Flask(__name__)
 CORS(app)
 
-# -------------------- GEMINI CONFIG --------------------
+# -------------------- LLM CONFIG (multi-provider with automatic fallback) --------------------
+# Every provider below speaks the OpenAI API format, so switching = changing env vars only.
+# A provider is used only if BOTH its key and model are set. They are tried in order;
+# if one fails (quota, rate limit, outage), the next one answers.
+#
+#   Render env vars:
+#     GROQ_API_KEY, GROQ_MODEL              (default model: openai/gpt-oss-120b)
+#     GEMINI_API_KEY, GEMINI_MODEL          (model required, e.g. a Flash model free in AI Studio)
+#     OPENROUTER_API_KEY, OPENROUTER_MODEL  (model required, pick one ending in :free)
+#     AI_PROVIDER_ORDER                     (optional, e.g. "gemini,groq,openrouter")
 
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-MODEL_NAME = os.environ.get("GEMINI_MODEL", "gemini-4-carbon")
+PROVIDER_SPECS = {
+    "groq": ("GROQ_API_KEY", "https://api.groq.com/openai/v1", "GROQ_MODEL", "openai/gpt-oss-120b"),
+    "gemini": ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_MODEL", ""),
+    "openrouter": ("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", "OPENROUTER_MODEL", ""),
+}
 
-# Legal topics can trip default filters; relax to high-only blocking
-SAFETY = [
-    types.SafetySetting(category=c, threshold="BLOCK_ONLY_HIGH")
-    for c in (
-        "HARM_CATEGORY_HARASSMENT",
-        "HARM_CATEGORY_HATE_SPEECH",
-        "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-        "HARM_CATEGORY_DANGEROUS_CONTENT",
-    )
-]
+
+def build_providers():
+    order = os.environ.get("AI_PROVIDER_ORDER", "groq,gemini,openrouter")
+    providers = []
+    for name in [n.strip().lower() for n in order.split(",") if n.strip()]:
+        spec = PROVIDER_SPECS.get(name)
+        if not spec:
+            continue
+        key_env, base_url, model_env, default_model = spec
+        key = os.environ.get(key_env, "").strip()
+        model = os.environ.get(model_env, default_model).strip()
+        if key and model:
+            providers.append({
+                "name": name,
+                "model": model,
+                "client": OpenAI(api_key=key, base_url=base_url, timeout=60, max_retries=0),
+            })
+    return providers
+
+
+PROVIDERS = build_providers()
+print("[INFO] LLM providers active:", [f"{p['name']}:{p['model']}" for p in PROVIDERS] or "NONE")
+
+
+def call_llm(system_prompt: str, user_prompt: str) -> str:
+    """Try each configured provider in order. Returns text, or "" if all fail."""
+    for p in PROVIDERS:
+        try:
+            r = p["client"].chat.completions.create(
+                model=p["model"],
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.3,
+                max_tokens=4096,
+            )
+            text = (r.choices[0].message.content or "") if r.choices else ""
+            # strip reasoning blocks some models emit
+            text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+            if text:
+                return text
+            print(f"[WARN] {p['name']} returned an empty response, trying next")
+        except Exception as e:
+            print(f"[ERROR] {p['name']} failed:", repr(e)[:300])
+    return ""
 
 SYSTEM_PROMPT = "You are a professional legal contract analyst."
 
@@ -92,30 +139,14 @@ User query:
         else:
             prompt = query
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                temperature=0.3,
-                max_output_tokens=4096,
-                safety_settings=SAFETY,
-            ),
-        )
-
-        text = response.text
+        text = call_llm(SYSTEM_PROMPT, prompt)
         if not text:
-            print(
-                "[WARN] Empty Gemini response:",
-                response.prompt_feedback,
-                [c.finish_reason for c in (response.candidates or [])],
-            )
-            return "⚠️ I couldn't generate a response. Please rephrase your query."
+            return "⚠️ AI service temporarily unavailable."
 
         return clean_markdown(text)
 
     except Exception as e:
-        print("[ERROR] Gemini API failure:", e)
+        print("[ERROR] LLM failure:", e)
         return "⚠️ AI service temporarily unavailable."
 
 # -------------------- ROUTE --------------------
