@@ -16,7 +16,7 @@ CORS(app)
 #                   OPENROUTER_MODEL   (optional, any model ID ending in :free)
 
 API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
-MODEL_NAME = os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
+MODEL_NAME = os.environ.get("OPENROUTER_MODEL", "nvidia/nemotron-3.5-lightning:free").strip()
 
 if not API_KEY:
     print("[WARN] OPENROUTER_API_KEY is not set")
